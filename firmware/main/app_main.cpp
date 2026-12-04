@@ -16,6 +16,7 @@
 #include "bringup.h"
 #elif CONFIG_AQ_DEMO_VALUES
 #include "demo_mode.h"
+#include "ota_guard.h"
 #include "settings_store.h"
 #include "web_ui.h"
 #else
@@ -88,6 +89,8 @@ static void start_firmware()
     ESP_ERROR_CHECK(settings_store_init());
     ESP_ERROR_CHECK(matter_app_start());
     ESP_ERROR_CHECK(demo_mode_start());
+    // Demo values count as readings, so an update loaded through the page is confirmed once Wi-Fi is up.
+    ESP_ERROR_CHECK(ota_guard_start());
     ESP_ERROR_CHECK(web_ui_start());
 #else
     ESP_ERROR_CHECK(settings_store_init());
