@@ -14,7 +14,7 @@ The level leaves Poor only once the value drops below the Moderate threshold, so
 
 ## Status
 
-The firmware builds for the XIAO ESP32-C6 and fits the 4 MB flash with two update slots. It has been tested on a XIAO ESP32-S3 without sensors: pairing with Apple Home, the demo values, the device page and a firmware update through the page all work. The real sensors, the C6 board itself and the printed enclosure have not been tested yet, because the parts are still on order. The enclosure sizes come from datasheets and shop listings and will be corrected once the parts are measured.
+The firmware builds for the XIAO ESP32-C6 and fits the 4 MB flash with two update slots. It has been tested on a XIAO ESP32-S3 without sensors: pairing with Apple Home, the demo values, the device page and a firmware update through the page all work. The parts have arrived and are being checked on the bench; the real sensors, the C6 board itself and the printed enclosure have not been tested yet. The enclosure sizes come from datasheets and shop listings and will be corrected once the parts are measured.
 
 ## Parts
 
@@ -75,10 +75,10 @@ More configuration fragments can be added to the list:
 |---|---|
 | `sdkconfig.debug` | full logs and error names |
 | `sdkconfig.demo` | Matter with demo values that change every 40 seconds, for checking Apple Home without sensors |
-| `sdkconfig.bringup` | reads the sensors and prints them, without Matter |
+| `sdkconfig.bringup` | without Matter: first switches the LED pin low and high to show which level lights it, then prints the readings of every sensor it finds; reset the board after connecting a sensor |
 | `sdkconfig.board-s3` | builds for a XIAO ESP32-S3 test board |
 
-The XIAO ESP32-S3 needs its 2.4 GHz antenna on the U.FL connector, otherwise it finds no Wi-Fi networks.
+The XIAO ESP32-C6 uses its ceramic antenna. To use an antenna on its U.FL connector instead, add `CONFIG_AQ_EXTERNAL_ANTENNA=y` to `sdkconfig.local`. The XIAO ESP32-S3 test board needs its 2.4 GHz antenna on the U.FL connector, otherwise it finds no Wi-Fi networks.
 
 The device uses the Matter test vendor ID 0xFFF1, so Apple Home warns that the accessory is not certified; adding it anyway works. During pairing the iPhone has to be on the 2.4 GHz network.
 
