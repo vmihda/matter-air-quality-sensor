@@ -25,7 +25,8 @@ typedef struct pms_reading {
 
 void pms_parser_init(pms_parser_t *p);
 
-// Returns true when a complete frame with a valid checksum has every value <= 1000.
+// Returns true when a complete frame with a valid checksum arrives. Values above the measuring
+// range of 1000 ug/m3 are reported as 1000.
 bool pms_parser_feed(pms_parser_t *p, uint8_t byte, pms_reading_t *reading);
 
 void pms_build_sleep_cmd(uint8_t out[PMS_CMD_SIZE]);

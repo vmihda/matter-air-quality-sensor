@@ -119,14 +119,20 @@ static void rejects_bad_length(void)
     CHECK(value == 7);
 }
 
-static void rejects_out_of_range(void)
+static void clamps_pm25_above_the_measuring_range(void)
 {
+    // A frame with a valid checksum is real data: heavy smoke must read as the top of the range,
+    // not be dropped until the sensor counts as failed.
     pms_parser_t parser;
     uint8_t frame[PMS_FRAME_SIZE];
     uint16_t value = 0;
     pms_parser_init(&parser);
     build_frame(frame, 1001);
-    CHECK(feed_bytes(&parser, frame, PMS_FRAME_SIZE, &value) == 0);
+    CHECK(feed_bytes(&parser, frame, PMS_FRAME_SIZE, &value) == 1);
+    CHECK(value == 1000);
+    build_frame(frame, 65535);
+    CHECK(feed_bytes(&parser, frame, PMS_FRAME_SIZE, &value) == 1);
+    CHECK(value == 1000);
     build_frame(frame, 1000);
     CHECK(feed_bytes(&parser, frame, PMS_FRAME_SIZE, &value) == 1);
     CHECK(value == 1000);
@@ -149,18 +155,21 @@ static void reports_all_particle_sizes(void)
     CHECK(reading.pm10 == 300);
 }
 
-static void rejects_out_of_range_pm1_and_pm10(void)
+static void clamps_pm1_and_pm10_separately(void)
 {
     pms_parser_t parser;
     uint8_t frame[PMS_FRAME_SIZE];
-    uint16_t value = 0;
+    pms_reading_t reading = {0};
+    bool accepted = false;
     pms_parser_init(&parser);
-    build_frame_with_all_sizes(frame, 1001, 12, 20);
-    CHECK(feed_bytes(&parser, frame, PMS_FRAME_SIZE, &value) == 0);
-    build_frame_with_all_sizes(frame, 5, 12, 1001);
-    CHECK(feed_bytes(&parser, frame, PMS_FRAME_SIZE, &value) == 0);
-    build_frame_with_all_sizes(frame, 1000, 12, 1000);
-    CHECK(feed_bytes(&parser, frame, PMS_FRAME_SIZE, &value) == 1);
+    build_frame_with_all_sizes(frame, 1001, 12, 4000);
+    for (int i = 0; i < PMS_FRAME_SIZE; i++) {
+        accepted = pms_parser_feed(&parser, frame[i], &reading) || accepted;
+    }
+    CHECK(accepted);
+    CHECK(reading.pm1 == 1000);
+    CHECK(reading.pm25 == 12);
+    CHECK(reading.pm10 == 1000);
 }
 
 static void sleep_cmd_bytes(void)
@@ -187,9 +196,9 @@ int main(void)
     RUN_TEST(recovers_frame_after_truncated_frame);
     RUN_TEST(ignores_false_header);
     RUN_TEST(rejects_bad_length);
-    RUN_TEST(rejects_out_of_range);
+    RUN_TEST(clamps_pm25_above_the_measuring_range);
     RUN_TEST(reports_all_particle_sizes);
-    RUN_TEST(rejects_out_of_range_pm1_and_pm10);
+    RUN_TEST(clamps_pm1_and_pm10_separately);
     RUN_TEST(sleep_cmd_bytes);
     RUN_TEST(wake_cmd_bytes);
     return MINITEST_RESULT();

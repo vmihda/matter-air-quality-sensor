@@ -9,6 +9,7 @@
 #define PM1_ATMOSPHERIC_OFFSET 10
 #define PM25_ATMOSPHERIC_OFFSET 12
 #define PM10_ATMOSPHERIC_OFFSET 14
+// Top of the PMS5003 measuring range.
 #define PM_MAX_UGM3 1000
 #define CMD_SLEEP_MODE 0xE4
 
@@ -84,6 +85,11 @@ static void rescan_rejected_frame(pms_parser_t *p)
     }
 }
 
+static uint16_t clamp_to_range(uint16_t value)
+{
+    return value > PM_MAX_UGM3 ? PM_MAX_UGM3 : value;
+}
+
 void pms_parser_init(pms_parser_t *p)
 {
     p->length = 0;
@@ -102,15 +108,11 @@ bool pms_parser_feed(pms_parser_t *p, uint8_t byte, pms_reading_t *reading)
     }
     p->length = 0;
 
-    const pms_reading_t parsed = {
-        .pm1 = read_u16(p->frame + PM1_ATMOSPHERIC_OFFSET),
-        .pm25 = read_u16(p->frame + PM25_ATMOSPHERIC_OFFSET),
-        .pm10 = read_u16(p->frame + PM10_ATMOSPHERIC_OFFSET),
-    };
-    if (parsed.pm1 > PM_MAX_UGM3 || parsed.pm25 > PM_MAX_UGM3 || parsed.pm10 > PM_MAX_UGM3) {
-        return false;
-    }
-    *reading = parsed;
+    // The checksum already proved the frame intact, so a value past the measuring range is
+    // heavy smoke or dust: report it as the top of the range instead of dropping the frame.
+    reading->pm1 = clamp_to_range(read_u16(p->frame + PM1_ATMOSPHERIC_OFFSET));
+    reading->pm25 = clamp_to_range(read_u16(p->frame + PM25_ATMOSPHERIC_OFFSET));
+    reading->pm10 = clamp_to_range(read_u16(p->frame + PM10_ATMOSPHERIC_OFFSET));
     return true;
 }
 
