@@ -19,6 +19,13 @@ menu "Air quality sensor"
         string "Network name of this unit"
         default "aq-sensor"
 
+    config AQ_EXTERNAL_ANTENNA
+        bool "Use the external antenna on the U.FL connector"
+        default n
+        help
+            The XIAO ESP32-C6 uses its ceramic antenna unless this is set. Set it when
+            an antenna is plugged into the U.FL connector because Wi-Fi is weak in the enclosure.
+
     config AQ_WEB_PASSWORD
         string "Device page password of this unit"
         default ""

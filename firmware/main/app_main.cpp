@@ -30,7 +30,8 @@
 
 static const char *TAG = "app_main";
 
-static void select_builtin_antenna()
+// Low on the power pin enables the RF switch; the select pin picks the antenna.
+static void select_antenna()
 {
 #if BOARD_HAS_RF_SWITCH
     constexpr std::array<gpio_num_t, 2> pins{static_cast<gpio_num_t>(BOARD_PIN_RF_SWITCH_POWER),
@@ -38,8 +39,13 @@ static void select_builtin_antenna()
     for (const gpio_num_t pin : pins) {
         gpio_reset_pin(pin);
         gpio_set_direction(pin, GPIO_MODE_OUTPUT);
-        gpio_set_level(pin, 0);
     }
+    gpio_set_level(pins[0], 0);
+#if CONFIG_AQ_EXTERNAL_ANTENNA
+    gpio_set_level(pins[1], 1);
+#else
+    gpio_set_level(pins[1], 0);
+#endif
 #endif
 }
 
@@ -100,6 +106,6 @@ static void start_firmware()
 extern "C" void app_main()
 {
     ESP_ERROR_CHECK(nvs_flash_init());
-    select_builtin_antenna();
+    select_antenna();
     start_firmware();
 }

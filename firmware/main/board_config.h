@@ -26,7 +26,7 @@
 // To confirm on the real board during the sensor check.
 #define BOARD_LED_ACTIVE_LOW true
 
-// Low on both pins selects the built-in ceramic antenna.
+// Power pin low enables the RF switch; select pin low picks the ceramic antenna, high the U.FL connector.
 #define BOARD_HAS_RF_SWITCH 1
 #define BOARD_PIN_RF_SWITCH_POWER 3
 #define BOARD_PIN_RF_SWITCH_SELECT 14
