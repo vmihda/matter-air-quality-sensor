@@ -1,1 +1,4 @@
 CONFIG_AQ_BRINGUP=y
+# The bring-up check prints every reading at info level, which release logging strips.
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_ESP_ERR_TO_NAME_LOOKUP=y
