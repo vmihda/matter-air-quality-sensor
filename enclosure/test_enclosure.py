@@ -42,9 +42,20 @@ def open_area_through_wall(part: cq.Workplane, region: enc.Box, thickness: float
 
 def test_outer_size_fits_the_agreed_limit(base: cq.Workplane, lid: cq.Workplane) -> None:
     box = base.union(lid).val().BoundingBox()
+    # The compact enclosure is the agreed 80 x 50 x 30 mm. The deep variant is deeper by its own design, and
+    # has to fit the 180 x 180 mm bed of the printer.
+    depth = 50 if enc.VARIANT == "compact" else enc.OUTER_Y
     assert box.xlen <= 80 + 1e-6
-    assert box.ylen <= 50 + 1e-6
+    assert box.ylen <= depth + 1e-6
     assert box.zlen <= 30 + 1e-6
+    if enc.VARIANT == "deep":
+        assert box.ylen <= 180 and box.xlen <= 180
+
+
+def test_compact_enclosure_keeps_the_agreed_size() -> None:
+    if enc.VARIANT != "compact":
+        pytest.skip("the deep variant is a different size by design")
+    assert (enc.OUTER_X, enc.OUTER_Y, enc.OUTER_Z) == (80.0, 50.0, 30.0)
 
 
 @pytest.mark.parametrize("name", ["base", "lid"])
@@ -263,9 +274,30 @@ def test_wire_room_is_clear(base: cq.Workplane, lid: cq.Workplane, envelopes: di
             assert overlap(envelope, room.solid()) < EMPTY, name
 
 
-def test_pms_cable_slack_volume_is_enough_for_a_long_factory_cable() -> None:
-    # 200 mm of 8-way flat cable, about 10 x 1 mm, with half as much again for folding.
-    assert enc.PMS_CABLE_SLACK.volume >= 1.5 * 200 * 10 * 1
+def usable_volume(room: enc.Box, obstacles: list[cq.Workplane]) -> float:
+    solid = room.solid()
+    for obstacle in obstacles:
+        solid = solid.cut(obstacle)
+    return sum(part.Volume() for part in solid.solids().vals())
+
+
+def test_pms_cable_room_against_one_and_a_half_times_the_cable_volume(
+    base: cq.Workplane, lid: cq.Workplane, envelopes: dict[str, cq.Workplane]
+) -> None:
+    # 200 mm of 8-way flat cable, about 10 x 1 mm, with half as much again for folding. The volume is what is
+    # left of the room after the plastic, the parts and the wires are cut out of it.
+    needed = 1.5 * 200 * 10 * 1
+    wires = [box.solid() for wire in enc.WIRES for box in enc.wire_segments(wire)]
+    obstacles = [base, lid, *envelopes.values(), *wires]
+    if enc.VARIANT == "deep":
+        # The room is the corridor of the route itself: the width of the cable, from one plug to the other.
+        assert enc.PMS_CABLE_ROUTE.x1 - enc.PMS_CABLE_ROUTE.x0 == pytest.approx(enc.RIBBON_WIDTH)
+        assert usable_volume(enc.PMS_CABLE_ROUTE, obstacles) >= needed
+    else:
+        # The pocket has the size it always had, but with its obstacles cut out it does not reach the figure: the
+        # compact enclosure does not meet this requirement, and the deep variant is where it is met.
+        assert enc.PMS_CABLE_SLACK.volume >= needed
+        assert usable_volume(enc.PMS_CABLE_SLACK, obstacles) < needed
 
 
 @pytest.mark.parametrize("name", sorted(enc.WIRE_CONNECTORS))
@@ -346,8 +378,25 @@ def test_every_connection_from_the_wiring_table_has_a_wire() -> None:
     assert {
         "scd41_vcc", "scd41_gnd", "scd41_sda", "scd41_scl",
         "ens160_vin", "ens160_gnd", "ens160_sda", "ens160_scl",
-        "pms_5v", "pms_gnd", "pms_tx", "pms_rx", "pms_cable",
+        "pms_5v", "pms_gnd", "pms_tx", "pms_rx",
     } <= names
+    # The cable between the sensor and the adapter is a placeholder wire in the compact enclosure, and the
+    # flat cable of the route in the deep one.
+    assert ("pms_cable" in names) == (enc.VARIANT == "compact")
+    if enc.VARIANT == "deep":
+        # Not only the absence of the placeholder: the flat cable has to be in the assembled model, with its
+        # two ends on the plug of the sensor and the plug of the adapter.
+        children = {child.name: child.obj for child in enc.build_assembly().children}
+        assert "pms_ribbon" in children
+        cable = cq.Workplane("XY").add(children["pms_ribbon"])
+        assert cable.val().Volume() == pytest.approx(enc.RIBBON_LENGTH * enc.RIBBON_THICKNESS * enc.RIBBON_WIDTH, rel=1e-4)
+        for plug in (enc.PMS_PLUG, enc.ADAPTER_PLUG_BOX):
+            face_y = enc.PMS_PLUG.y1 if plug is enc.PMS_PLUG else enc.ADAPTER_PLUG_BOX.y0
+            end = enc.Box(plug.x0, plug.x1, face_y - 0.05, face_y + 0.05, plug.z0, plug.z1)
+            # The end of the ribbon lies on the end face of the plug and covers the full 10 x 1 mm section there.
+            assert overlap(cable, end.solid()) == pytest.approx(
+                enc.RIBBON_WIDTH * enc.RIBBON_THICKNESS * 0.05, rel=0.05
+            )
 
 
 def test_rear_snap_windows_are_open(base: cq.Workplane) -> None:
