@@ -29,7 +29,7 @@ extern const char PAGE_GZ_END[] asm("_binary_web_ui_page_html_gz_end");
 
 static constexpr size_t AUTH_MAX_BYTES = 128;
 static constexpr size_t SETTINGS_BODY_MAX_BYTES = 512;
-static constexpr size_t STATUS_JSON_BYTES = 640;
+static constexpr size_t STATUS_JSON_BYTES = 1024;
 static constexpr size_t UPLOAD_CHUNK_BYTES = 1024;
 static constexpr size_t APP_HEADER_BYTES =
     sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t);
@@ -126,6 +126,18 @@ static esp_err_t handle_page(httpd_req_t *req)
     return httpd_resp_send(req, PAGE_GZ_START, PAGE_GZ_END - PAGE_GZ_START);
 }
 
+// The PM2.5 age as JSON, or null before the first reading.
+static std::array<char, 16> format_age(const aq_output_t &output)
+{
+    std::array<char, 16> out{};
+    if (output.pm25_age_known) {
+        std::snprintf(out.data(), out.size(), "%" PRIu32, output.pm25_age_s);
+    } else {
+        std::snprintf(out.data(), out.size(), "null");
+    }
+    return out;
+}
+
 static const char *level_name(aq_level_t level)
 {
     switch (level) {
@@ -171,17 +183,27 @@ static esp_err_t handle_status(httpd_req_t *req)
     const auto temperature = format_optional(status.has_scd41, status.temperature_c, 1);
     const auto humidity = format_optional(status.has_scd41, status.humidity_pct, 0);
 
+    const auto pm_age = format_age(status.output);
+    uint32_t detect_min_s = 0;
+    uint32_t detect_max_s = 0;
+    aq_pm25_detection_window_s(settings.pms_cycle_s, settings.pm25_hold_s, &detect_min_s, &detect_max_s);
+
     std::array<char, STATUS_JSON_BYTES> json{};
     const int length = std::snprintf(
         json.data(), json.size(),
-        "{\"level\":\"%s\",\"co2\":%s,\"pm1\":%s,\"pm25\":%s,\"pm10\":%s,\"voc\":%s,\"voc_warming\":%s,\"temp\":%s,\"rh\":%s,\"ventilate\":%s,\"dust\":%s,\"fault\":%s,"
-        "\"version\":\"%s\",\"settings\":{\"co2_moderate\":%.0f,\"co2_poor\":%.0f,"
+        "{\"level\":\"%s\",\"co2_level\":\"%s\",\"pm25_level\":\"%s\",\"co2_pending\":%s,\"pm25_pending\":%s,"
+        "\"co2\":%s,\"pm1\":%s,\"pm25\":%s,\"pm10\":%s,\"pm_age_s\":%s,\"voc\":%s,\"voc_state\":\"%s\","
+        "\"temp\":%s,\"rh\":%s,\"ventilate\":%s,\"dust\":%s,\"fault\":%s,"
+        "\"version\":\"%s\",\"pm_detect_min_s\":%" PRIu32 ",\"pm_detect_max_s\":%" PRIu32 ","
+        "\"settings\":{\"co2_moderate\":%.0f,\"co2_poor\":%.0f,"
         "\"pm25_moderate\":%.0f,\"pm25_poor\":%.0f,\"co2_hold_s\":%" PRIu32 ",\"pm25_hold_s\":%" PRIu32 ",\"cycle_s\":%" PRIu32
         ",\"temp_offset\":%.1f}}",
-        level_name(status.output.level), co2.data(), pm1.data(), pm25.data(), pm10.data(), voc.data(),
-        status.tvoc_warming_up ? "true" : "false", temperature.data(), humidity.data(),
-        status.output.ventilate_alert ? "true" : "false", status.output.dust_alert ? "true" : "false",
-        status.output.fault_alert ? "true" : "false", esp_app_get_description()->version,
+        level_name(status.output.level), level_name(status.output.co2_level), level_name(status.output.pm25_level),
+        status.output.co2_pending ? "true" : "false", status.output.pm25_pending ? "true" : "false", co2.data(),
+        pm1.data(), pm25.data(), pm10.data(), pm_age.data(), voc.data(), ens160_state_name(status.tvoc_state),
+        temperature.data(), humidity.data(), status.output.ventilate_alert ? "true" : "false",
+        status.output.dust_alert ? "true" : "false", status.output.fault_alert ? "true" : "false",
+        esp_app_get_description()->version, detect_min_s, detect_max_s,
         static_cast<double>(settings.co2_moderate_ppm), static_cast<double>(settings.co2_poor_ppm),
         static_cast<double>(settings.pm25_moderate), static_cast<double>(settings.pm25_poor),
         settings.co2_hold_s, settings.pm25_hold_s, settings.pms_cycle_s,

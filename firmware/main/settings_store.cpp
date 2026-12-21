@@ -23,7 +23,7 @@ static bool load_from_nvs(aq_settings_t *out)
     size_t length = sizeof(*out);
     const esp_err_t err = nvs_get_blob(handle, NVS_KEY, out, &length);
     nvs_close(handle);
-    return err == ESP_OK && length == sizeof(*out) && aq_settings_validate(out);
+    return err == ESP_OK && length == sizeof(*out);
 }
 
 static esp_err_t save_to_nvs(const aq_settings_t *settings)
@@ -50,6 +50,9 @@ esp_err_t settings_store_init()
     if (!load_from_nvs(&s_settings)) {
         ESP_LOGW(TAG, "using default settings");
         aq_settings_defaults(&s_settings);
+    } else if (aq_settings_repair(&s_settings)) {
+        // Saved by an earlier firmware with values this one does not allow. Valid fields are kept.
+        ESP_LOGW(TAG, "stored settings were not valid, the affected fields use their defaults");
     }
     return ESP_OK;
 }

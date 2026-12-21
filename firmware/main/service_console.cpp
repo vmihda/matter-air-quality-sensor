@@ -9,6 +9,7 @@
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_netif.h>
+#include <esp_wifi.h>
 
 #include "matter_app.h"
 #include "sensors_task.h"
@@ -20,6 +21,11 @@ static int command_status(int, char **)
     sensors_task_get_status(&status);
     std::printf("firmware: %s\n", esp_app_get_description()->version);
     std::printf("commissioned: %d, wifi: %d\n", matter_app_is_commissioned(), matter_app_is_wifi_connected());
+    wifi_ap_record_t access_point{};
+    if (esp_wifi_sta_get_ap_info(&access_point) == ESP_OK) {
+        // Compare this value with the lid open and closed to see what the enclosure costs the antenna.
+        std::printf("wifi signal: %d dBm\n", access_point.rssi);
+    }
 
     esp_netif_ip_info_t ip{};
     esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
@@ -29,13 +35,20 @@ static int command_status(int, char **)
 
     std::printf("co2: %.0f ppm (%d), pm25: %.0f ug/m3 (%d)\n", static_cast<double>(status.co2_ppm), status.has_scd41,
                 static_cast<double>(status.pm25_ugm3), status.has_pms5003);
-    std::printf("pm1: %.0f ug/m3, pm10: %.0f ug/m3, voc: %.0f ug/m3 (%d, warming up %d)\n",
+    if (status.output.pm25_age_known) {
+        std::printf("pm measured %" PRIu32 " s ago\n", status.output.pm25_age_s);
+    } else {
+        std::printf("pm not measured yet\n");
+    }
+    std::printf("pm1: %.0f ug/m3, pm10: %.0f ug/m3, voc: %.0f ug/m3 (%d), ens160: %s\n",
                 static_cast<double>(status.pm1_ugm3), static_cast<double>(status.pm10_ugm3),
-                static_cast<double>(status.tvoc_ugm3), status.has_tvoc, status.tvoc_warming_up);
+                static_cast<double>(status.tvoc_ugm3), status.has_tvoc, ens160_state_name(status.tvoc_state));
     std::printf("temperature: %.1f C, humidity: %.0f %%\n", static_cast<double>(status.temperature_c),
                 static_cast<double>(status.humidity_pct));
-    std::printf("level: %d, ventilate: %d, dust: %d, fault: %d\n", status.output.level, status.output.ventilate_alert,
-                status.output.dust_alert, status.output.fault_alert);
+    std::printf("level: %d (co2 %d%s, pm25 %d%s), ventilate: %d, dust: %d, fault: %d\n", status.output.level,
+                status.output.co2_level, status.output.co2_pending ? " pending" : "", status.output.pm25_level,
+                status.output.pm25_pending ? " pending" : "", status.output.ventilate_alert, status.output.dust_alert,
+                status.output.fault_alert);
     std::printf("free heap: %u, minimum: %u\n", static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DEFAULT)),
                 static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_DEFAULT)));
     return 0;
@@ -52,6 +65,10 @@ static int command_settings(int, char **)
     std::printf("hold: co2 %" PRIu32 " s, pm25 %" PRIu32 " s\n", s.co2_hold_s, s.pm25_hold_s);
     std::printf("pm25 cycle: %" PRIu32 " s, temperature offset: %.1f C\n", s.pms_cycle_s,
                 static_cast<double>(s.temp_offset_c));
+    uint32_t detect_min_s = 0;
+    uint32_t detect_max_s = 0;
+    aq_pm25_detection_window_s(s.pms_cycle_s, s.pm25_hold_s, &detect_min_s, &detect_max_s);
+    std::printf("dust alert appears %" PRIu32 " to %" PRIu32 " s after the dust starts\n", detect_min_s, detect_max_s);
     return 0;
 }
 

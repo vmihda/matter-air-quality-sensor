@@ -5,6 +5,7 @@
 #include <sdkconfig.h>
 
 #include "aq_engine.h"
+#include "ens160_proto.h"
 
 struct SensorsStatus {
     float co2_ppm;
@@ -17,7 +18,7 @@ struct SensorsStatus {
     bool has_scd41;
     bool has_pms5003;
     bool has_tvoc;
-    bool tvoc_warming_up;
+    ens160_state_t tvoc_state;
     aq_output_t output;
 };
 
@@ -30,5 +31,7 @@ void sensors_task_get_status(SensorsStatus *out);
 void sensors_task_set_status_for_demo(const SensorsStatus &status);
 #endif
 [[nodiscard]] bool sensors_task_has_fault();
+// The ENS160 was lost or reports invalid output. Never part of sensors_task_has_fault().
+[[nodiscard]] bool sensors_task_has_voc_fault();
 [[nodiscard]] bool sensors_task_has_first_readings();
 [[nodiscard]] bool sensors_task_has_any_reading();

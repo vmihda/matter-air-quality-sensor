@@ -21,11 +21,26 @@
 
 // A sensor with no valid reading for this long is reported as failed.
 #define AQ_CO2_STALE_MS 60000u
-#define AQ_PM25_STALE_CYCLES 3u
+
+// A PM2.5 reading stays valid for one cycle after it was measured, plus this time for the
+// schedule to run (wake, settle, a retried read). Only a real measurement restarts the count.
+#define AQ_PM25_AGE_GRACE_MS 30000u
+
+// Without any reading yet, the PM2.5 sensor is reported as failed after this long:
+// the first wake, the settling time and the read attempts fit well inside it.
+#define AQ_PM25_FIRST_READING_MS 90000u
+
+// When a shorter cycle would expire the last reading before the sensor can answer, the schedule gets
+// this long, once per reading, to take a new one, but never past what the old cycle allowed.
+#define AQ_PM25_RESCHEDULE_GRACE_MS 90000u
 
 // PMS5003 duty cycle. The sensor needs 30 s after waking before its data is stable.
 #define AQ_PMS_CYCLE_MS 300000u
 #define AQ_PMS_SETTLE_MS 30000u
+// A read that fails is tried again this many times in all, one pass of the loop apart, with the
+// fan still running. Then the sensor is reported as failed and woken again after the retry period.
+#define AQ_PMS_READ_ATTEMPTS 3u
+#define AQ_PMS_RETRY_PERIOD_S 300u
 #define AQ_PMS_USE_SLEEP 1
 
 // How often the slowly changing values are sent to Matter. The air quality level is sent at once.

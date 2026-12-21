@@ -1,4 +1,6 @@
 #include "ens160_proto.h"
+#include <string.h>
+
 #include "minitest.h"
 
 static void part_id_is_little_endian_0x0160(void)
@@ -96,6 +98,95 @@ static void ppb_converts_to_ethanol_equivalent_mass(void)
     CHECK_NEAR(ens160_ppb_to_ugm3(0), 0.0, 0.001);
 }
 
+// --- What the owner is told about the ENS160 ---
+
+static void a_sensor_that_never_answered_is_absent(void)
+{
+    ens160_tracker_t t;
+    ens160_tracker_init(&t);
+    CHECK(t.state == ENS160_STATE_ABSENT);
+    ens160_tracker_on_silent(&t);
+    CHECK(t.state == ENS160_STATE_ABSENT);
+}
+
+static void a_started_sensor_is_warming_until_its_data_is_valid(void)
+{
+    ens160_tracker_t t;
+    ens160_tracker_init(&t);
+    ens160_tracker_on_started(&t);
+    CHECK(t.state == ENS160_STATE_WARMING);
+    ens160_tracker_on_reading(&t, ENS160_VALID_INITIAL_START_UP);
+    CHECK(t.state == ENS160_STATE_WARMING);
+    ens160_tracker_on_reading(&t, ENS160_VALID_WARM_UP);
+    CHECK(t.state == ENS160_STATE_WARMING);
+    ens160_tracker_on_reading(&t, ENS160_VALID_NORMAL);
+    CHECK(t.state == ENS160_STATE_OK);
+}
+
+static void invalid_output_is_not_the_same_as_warming_or_lost(void)
+{
+    ens160_tracker_t t;
+    ens160_tracker_init(&t);
+    ens160_tracker_on_started(&t);
+    ens160_tracker_on_reading(&t, ENS160_VALID_NORMAL);
+    ens160_tracker_on_reading(&t, ENS160_VALID_INVALID_OUTPUT);
+    CHECK(t.state == ENS160_STATE_INVALID);
+    ens160_tracker_on_reading(&t, ENS160_VALID_NORMAL);
+    CHECK(t.state == ENS160_STATE_OK);
+}
+
+static void a_sensor_that_stops_answering_after_working_is_lost(void)
+{
+    ens160_tracker_t t;
+    ens160_tracker_init(&t);
+    ens160_tracker_on_started(&t);
+    ens160_tracker_on_reading(&t, ENS160_VALID_NORMAL);
+    ens160_tracker_on_silent(&t);
+    CHECK(t.state == ENS160_STATE_LOST);
+    ens160_tracker_on_silent(&t);
+    CHECK(t.state == ENS160_STATE_LOST);
+}
+
+static void a_sensor_that_stops_while_warming_is_lost_not_absent(void)
+{
+    ens160_tracker_t t;
+    ens160_tracker_init(&t);
+    ens160_tracker_on_started(&t);
+    ens160_tracker_on_silent(&t);
+    CHECK(t.state == ENS160_STATE_LOST);
+}
+
+static void a_lost_sensor_recovers_through_warming(void)
+{
+    ens160_tracker_t t;
+    ens160_tracker_init(&t);
+    ens160_tracker_on_started(&t);
+    ens160_tracker_on_reading(&t, ENS160_VALID_NORMAL);
+    ens160_tracker_on_silent(&t);
+    ens160_tracker_on_started(&t);
+    CHECK(t.state == ENS160_STATE_WARMING);
+    ens160_tracker_on_reading(&t, ENS160_VALID_NORMAL);
+    CHECK(t.state == ENS160_STATE_OK);
+}
+
+static void only_lost_and_invalid_are_faults(void)
+{
+    CHECK(!ens160_state_is_fault(ENS160_STATE_ABSENT));
+    CHECK(!ens160_state_is_fault(ENS160_STATE_WARMING));
+    CHECK(!ens160_state_is_fault(ENS160_STATE_OK));
+    CHECK(ens160_state_is_fault(ENS160_STATE_LOST));
+    CHECK(ens160_state_is_fault(ENS160_STATE_INVALID));
+}
+
+static void each_state_has_a_distinct_name(void)
+{
+    CHECK(strcmp(ens160_state_name(ENS160_STATE_ABSENT), "absent") == 0);
+    CHECK(strcmp(ens160_state_name(ENS160_STATE_WARMING), "warming") == 0);
+    CHECK(strcmp(ens160_state_name(ENS160_STATE_OK), "ok") == 0);
+    CHECK(strcmp(ens160_state_name(ENS160_STATE_LOST), "lost") == 0);
+    CHECK(strcmp(ens160_state_name(ENS160_STATE_INVALID), "invalid") == 0);
+}
+
 int main(void)
 {
     RUN_TEST(part_id_is_little_endian_0x0160);
@@ -110,5 +201,13 @@ int main(void)
     RUN_TEST(ambient_frame_is_little_endian_from_temp_in);
     RUN_TEST(tvoc_bytes_are_little_endian);
     RUN_TEST(ppb_converts_to_ethanol_equivalent_mass);
+    RUN_TEST(a_sensor_that_never_answered_is_absent);
+    RUN_TEST(a_started_sensor_is_warming_until_its_data_is_valid);
+    RUN_TEST(invalid_output_is_not_the_same_as_warming_or_lost);
+    RUN_TEST(a_sensor_that_stops_answering_after_working_is_lost);
+    RUN_TEST(a_sensor_that_stops_while_warming_is_lost_not_absent);
+    RUN_TEST(a_lost_sensor_recovers_through_warming);
+    RUN_TEST(only_lost_and_invalid_are_faults);
+    RUN_TEST(each_state_has_a_distinct_name);
     return MINITEST_RESULT();
 }

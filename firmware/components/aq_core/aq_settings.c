@@ -1,5 +1,6 @@
 #include "aq_settings.h"
 
+#include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,7 +9,7 @@
 
 #define CO2_MIN_PPM 400.0f
 #define CO2_MAX_PPM 5000.0f
-#define PM25_MIN_UGM3 0.0f
+#define PM25_MIN_UGM3 1.0f
 #define PM25_MAX_UGM3 1000.0f
 #define TEMP_OFFSET_MIN_C 0.0f
 #define TEMP_OFFSET_MAX_C 20.0f
@@ -42,6 +43,18 @@ static const field_t FIELDS[] = {
 static bool float_in_range(float value, float min, float max)
 {
     return value >= min && value <= max;
+}
+
+static bool is_whole(float value)
+{
+    return value == roundf(value);
+}
+
+// Both thresholds are whole numbers in range, and the first is strictly below the second.
+static bool threshold_pair_valid(float moderate, float poor, float min, float max)
+{
+    return float_in_range(moderate, min, max) && float_in_range(poor, min, max) && is_whole(moderate) &&
+           is_whole(poor) && moderate < poor;
 }
 
 static bool uint_in_range(uint32_t value, uint32_t min, uint32_t max)
@@ -98,14 +111,72 @@ void aq_settings_defaults(aq_settings_t *s)
 
 bool aq_settings_validate(const aq_settings_t *s)
 {
-    return float_in_range(s->co2_moderate_ppm, CO2_MIN_PPM, CO2_MAX_PPM) &&
-           float_in_range(s->co2_poor_ppm, s->co2_moderate_ppm, CO2_MAX_PPM) &&
-           float_in_range(s->pm25_moderate, PM25_MIN_UGM3, PM25_MAX_UGM3) &&
-           float_in_range(s->pm25_poor, s->pm25_moderate, PM25_MAX_UGM3) &&
+    return threshold_pair_valid(s->co2_moderate_ppm, s->co2_poor_ppm, CO2_MIN_PPM, CO2_MAX_PPM) &&
+           threshold_pair_valid(s->pm25_moderate, s->pm25_poor, PM25_MIN_UGM3, PM25_MAX_UGM3) &&
            float_in_range(s->temp_offset_c, TEMP_OFFSET_MIN_C, TEMP_OFFSET_MAX_C) &&
            uint_in_range(s->co2_hold_s, HOLD_MIN_S, HOLD_MAX_S) &&
            uint_in_range(s->pm25_hold_s, HOLD_MIN_S, HOLD_MAX_S) &&
            uint_in_range(s->pms_cycle_s, CYCLE_MIN_S, CYCLE_MAX_S);
+}
+
+static void round_thresholds(aq_settings_t *s)
+{
+    s->co2_moderate_ppm = roundf(s->co2_moderate_ppm);
+    s->co2_poor_ppm = roundf(s->co2_poor_ppm);
+    s->pm25_moderate = roundf(s->pm25_moderate);
+    s->pm25_poor = roundf(s->pm25_poor);
+}
+
+bool aq_settings_repair(aq_settings_t *s)
+{
+    aq_settings_t defaults;
+    aq_settings_defaults(&defaults);
+    const aq_settings_t before = *s;
+
+    round_thresholds(s);
+    if (!threshold_pair_valid(s->co2_moderate_ppm, s->co2_poor_ppm, CO2_MIN_PPM, CO2_MAX_PPM)) {
+        s->co2_moderate_ppm = defaults.co2_moderate_ppm;
+        s->co2_poor_ppm = defaults.co2_poor_ppm;
+    }
+    if (!threshold_pair_valid(s->pm25_moderate, s->pm25_poor, PM25_MIN_UGM3, PM25_MAX_UGM3)) {
+        s->pm25_moderate = defaults.pm25_moderate;
+        s->pm25_poor = defaults.pm25_poor;
+    }
+    if (!float_in_range(s->temp_offset_c, TEMP_OFFSET_MIN_C, TEMP_OFFSET_MAX_C)) {
+        s->temp_offset_c = defaults.temp_offset_c;
+    }
+    if (!uint_in_range(s->co2_hold_s, HOLD_MIN_S, HOLD_MAX_S)) {
+        s->co2_hold_s = defaults.co2_hold_s;
+    }
+    if (!uint_in_range(s->pm25_hold_s, HOLD_MIN_S, HOLD_MAX_S)) {
+        s->pm25_hold_s = defaults.pm25_hold_s;
+    }
+    if (!uint_in_range(s->pms_cycle_s, CYCLE_MIN_S, CYCLE_MAX_S)) {
+        s->pms_cycle_s = defaults.pms_cycle_s;
+    }
+    // memcmp would also see differences in padding and in the sign of a NaN, so compare the fields.
+    return s->co2_moderate_ppm != before.co2_moderate_ppm || s->co2_poor_ppm != before.co2_poor_ppm ||
+           s->pm25_moderate != before.pm25_moderate || s->pm25_poor != before.pm25_poor ||
+           s->temp_offset_c != before.temp_offset_c || s->co2_hold_s != before.co2_hold_s ||
+           s->pm25_hold_s != before.pm25_hold_s || s->pms_cycle_s != before.pms_cycle_s;
+}
+
+uint32_t aq_pms_retry_cycle_s(uint32_t cycle_s)
+{
+    return cycle_s < AQ_PMS_RETRY_PERIOD_S ? cycle_s : AQ_PMS_RETRY_PERIOD_S;
+}
+
+void aq_pm25_detection_window_s(uint32_t cycle_s, uint32_t hold_s, uint32_t *min_s, uint32_t *max_s)
+{
+    const uint64_t hold_ms = (uint64_t)hold_s * 1000u;
+    const uint64_t needed_ms = hold_ms > AQ_PM25_HOLD_SLACK_MS ? hold_ms - AQ_PM25_HOLD_SLACK_MS : 0;
+    const uint64_t cycle_ms = (uint64_t)cycle_s * 1000u;
+    uint64_t readings_after_first = (needed_ms + cycle_ms - 1) / cycle_ms;
+    if (readings_after_first < 1) {
+        readings_after_first = 1;
+    }
+    *min_s = (uint32_t)(readings_after_first * cycle_s);
+    *max_s = *min_s + cycle_s;
 }
 
 bool aq_pms_wake_due(bool woke_before, uint64_t last_wake_ms, uint32_t cycle_s, uint64_t now_ms)
@@ -129,6 +200,7 @@ bool aq_settings_from_form(const char *body, aq_settings_t *out)
             return false;
         }
     }
+    round_thresholds(&parsed);
     if (!aq_settings_validate(&parsed)) {
         return false;
     }

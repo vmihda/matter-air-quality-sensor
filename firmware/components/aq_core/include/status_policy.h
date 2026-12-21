@@ -15,12 +15,16 @@ typedef enum {
     STATUS_NO_WIFI,
     STATUS_WAITING,
     STATUS_STARTING,
+    STATUS_VOC_FAULT,
     STATUS_OK,
 } status_t;
 
 typedef struct {
     bool resetting;
     bool sensor_fault;
+    // The ENS160 was lost or reports invalid output. It does not affect the air quality level, so it
+    // only replaces the OK flash and never hides pairing, Wi-Fi or startup.
+    bool voc_fault;
     bool commissioned;
     bool wifi_connected;
     bool has_first_readings;

@@ -37,6 +37,7 @@ static void status_led_task(void *)
         const status_inputs_t inputs = {
             .resetting = s_resetting,
             .sensor_fault = sensors_task_has_fault(),
+            .voc_fault = sensors_task_has_voc_fault(),
             .commissioned = matter_app_is_commissioned(),
             .wifi_connected = matter_app_is_wifi_connected(),
             .has_first_readings = sensors_task_has_first_readings(),
