@@ -85,6 +85,42 @@ static void ok_flashes_briefly_every_thirty_seconds(void)
     CHECK(status_led_is_on(STATUS_OK, 30000));
 }
 
+static void a_voc_fault_replaces_the_ok_flash(void)
+{
+    const status_inputs_t inputs = {
+        .commissioned = true, .wifi_connected = true, .has_first_readings = true, .voc_fault = true};
+    CHECK(status_select(&inputs) == STATUS_VOC_FAULT);
+}
+
+static void a_voc_fault_does_not_hide_pairing_wifi_or_startup(void)
+{
+    status_inputs_t inputs = {.commissioned = false, .voc_fault = true};
+    CHECK(status_select(&inputs) == STATUS_WAITING);
+    inputs.commissioned = true;
+    CHECK(status_select(&inputs) == STATUS_NO_WIFI);
+    inputs.wifi_connected = true;
+    CHECK(status_select(&inputs) == STATUS_STARTING);
+}
+
+static void a_sensor_fault_wins_over_a_voc_fault(void)
+{
+    const status_inputs_t inputs = {.sensor_fault = true, .voc_fault = true, .commissioned = true};
+    CHECK(status_select(&inputs) == STATUS_SENSOR_FAULT);
+}
+
+static void voc_fault_shows_three_short_flashes_every_three_seconds(void)
+{
+    CHECK(status_led_is_on(STATUS_VOC_FAULT, 0));
+    CHECK(status_led_is_on(STATUS_VOC_FAULT, 99));
+    CHECK(!status_led_is_on(STATUS_VOC_FAULT, 100));
+    CHECK(status_led_is_on(STATUS_VOC_FAULT, 300));
+    CHECK(!status_led_is_on(STATUS_VOC_FAULT, 400));
+    CHECK(status_led_is_on(STATUS_VOC_FAULT, 600));
+    CHECK(!status_led_is_on(STATUS_VOC_FAULT, 700));
+    CHECK(!status_led_is_on(STATUS_VOC_FAULT, 2999));
+    CHECK(status_led_is_on(STATUS_VOC_FAULT, 3000));
+}
+
 int main(void)
 {
     RUN_TEST(resetting_wins_over_everything);
@@ -99,5 +135,9 @@ int main(void)
     RUN_TEST(fault_blinks_fast);
     RUN_TEST(resetting_blinks_faster_than_fault);
     RUN_TEST(ok_flashes_briefly_every_thirty_seconds);
+    RUN_TEST(a_voc_fault_replaces_the_ok_flash);
+    RUN_TEST(a_voc_fault_does_not_hide_pairing_wifi_or_startup);
+    RUN_TEST(a_sensor_fault_wins_over_a_voc_fault);
+    RUN_TEST(voc_fault_shows_three_short_flashes_every_three_seconds);
     return MINITEST_RESULT();
 }

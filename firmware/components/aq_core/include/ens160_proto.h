@@ -38,6 +38,33 @@ ens160_status_t ens160_decode_status(uint8_t raw);
 bool ens160_is_reportable(ens160_validity_t validity);
 bool ens160_is_warming_up(ens160_validity_t validity);
 
+// What the owner is told about the ENS160. VOC is an extra reading, so none of these states changes
+// the air quality level.
+typedef enum {
+    ENS160_STATE_ABSENT,  // never answered since boot: not fitted, or not connected
+    ENS160_STATE_WARMING, // answering, still in warm-up or first start-up
+    ENS160_STATE_OK,      // answering with a valid reading
+    ENS160_STATE_LOST,    // answered before, then stopped answering or stopped sensing
+    ENS160_STATE_INVALID, // answering, but its own validity flag says the output is invalid
+} ens160_state_t;
+
+typedef struct {
+    ens160_state_t state;
+    bool ever_answered;
+} ens160_tracker_t;
+
+void ens160_tracker_init(ens160_tracker_t *t);
+// The sensor was found and started.
+void ens160_tracker_on_started(ens160_tracker_t *t);
+// The sensor answered with its validity flag.
+void ens160_tracker_on_reading(ens160_tracker_t *t, ens160_validity_t validity);
+// The sensor did not answer, or reported that sensing has stopped.
+void ens160_tracker_on_silent(ens160_tracker_t *t);
+// Lost and invalid are faults the owner should see; absent and warming are not.
+bool ens160_state_is_fault(ens160_state_t state);
+// "absent", "warming", "ok", "lost" or "invalid".
+const char *ens160_state_name(ens160_state_t state);
+
 // Kelvin times 64, the TEMP_IN format.
 uint16_t ens160_encode_temperature(float celsius);
 

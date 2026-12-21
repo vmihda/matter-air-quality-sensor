@@ -74,18 +74,26 @@ private:
     bool running_ = false;
 };
 
+// Wakes the sensor, waits for it to settle and reads once per cycle. A read that fails is repeated while the
+// fan runs; if it keeps failing the engine hears about it at once, and the sensor is tried again after
+// aq_pms_retry_cycle_s() instead of after a possibly hour-long cycle.
 class Pms5003Poller {
 public:
     void poll(aq_engine_t &engine, SensorsStatus &values, uint32_t cycle_s, uint64_t now)
     {
         if (!awake_) {
-            if (!aq_pms_wake_due(woke_before_, woke_at_ms_, cycle_s, now)) {
+            const uint32_t wait_s = failed_ ? aq_pms_retry_cycle_s(cycle_s) : cycle_s;
+            if (!aq_pms_wake_due(woke_before_, woke_at_ms_, wait_s, now)) {
                 return;
             }
             if (pms5003_set_awake(true) == ESP_OK) {
                 awake_ = true;
                 woke_before_ = true;
                 woke_at_ms_ = now;
+                attempts_ = 0;
+            } else {
+                // The command could not be sent, which is as much a failure as a missing answer.
+                fail(engine, now);
             }
             return;
         }
@@ -100,9 +108,30 @@ public:
             values.pm25_ugm3 = reading.pm25;
             values.pm10_ugm3 = reading.pm10;
             aq_engine_on_pm25(&engine, values.pm25_ugm3, now);
-        } else {
-            ESP_LOGW(TAG, "PMS5003 read failed: 0x%x %s", err, esp_err_to_name(err));
+            failed_ = false;
+            sleep();
+            return;
         }
+        ESP_LOGW(TAG, "PMS5003 read %u of %u failed: 0x%x %s", static_cast<unsigned>(attempts_ + 1),
+                 static_cast<unsigned>(AQ_PMS_READ_ATTEMPTS), err, esp_err_to_name(err));
+        if (++attempts_ >= AQ_PMS_READ_ATTEMPTS) {
+            fail(engine, now);
+            sleep();
+        }
+    }
+
+private:
+    void fail(aq_engine_t &engine, uint64_t now)
+    {
+        aq_engine_on_pm25_failed(&engine);
+        failed_ = true;
+        // Counted from this attempt, so the retry period starts now and not at the failed wake.
+        woke_before_ = true;
+        woke_at_ms_ = now;
+    }
+
+    void sleep()
+    {
         // With sleep disabled the fan keeps running, and the wake command is harmless.
 #if AQ_PMS_USE_SLEEP
         if (pms5003_set_awake(false) != ESP_OK) {
@@ -112,41 +141,62 @@ public:
         awake_ = false;
     }
 
-private:
     uint64_t woke_at_ms_ = 0;
+    uint32_t attempts_ = 0;
     bool woke_before_ = false;
     bool awake_ = false;
+    bool failed_ = false;
 };
 
-// VOC is an extra reading: a missing or failing ENS160 never changes the air quality level or the fault state.
+// VOC is an extra reading: a missing or failing ENS160 never changes the air quality level or the fault
+// state. Its own state tells the owner whether it is absent, warming up, working, lost or reporting invalid data.
 class Ens160Poller {
 public:
+    Ens160Poller() { ens160_tracker_init(&tracker_); }
+
     void poll(SensorsStatus &values, uint64_t now)
     {
         if (!running_) {
             // The first read waits for the next pass, so the sensor has entered its sensing mode.
             try_start(now);
+            publish(values);
             return;
         }
         send_ambient(values, now);
 
         ens160_reading_t reading{};
         const esp_err_t err = ens160_read(&reading);
-        if (err == ESP_OK) {
+        if (err == ESP_OK || err == ESP_ERR_NOT_FOUND) {
+            // NOT_FOUND only means that no new data is ready; the sensor still told us its validity.
             last_success_ms_ = now;
-            values.has_tvoc = ens160_is_reportable(reading.validity);
-            values.tvoc_warming_up = ens160_is_warming_up(reading.validity);
-            values.tvoc_ugm3 = ens160_ppb_to_ugm3(reading.tvoc_ppb);
+            ens160_tracker_on_reading(&tracker_, reading.validity);
+            if (err == ESP_OK) {
+                tvoc_ugm3_ = ens160_ppb_to_ugm3(reading.tvoc_ppb);
+                has_value_ = true;
+            }
         } else if (err == ESP_ERR_INVALID_STATE || now - last_success_ms_ >= ENS160_SILENT_LIMIT_MS) {
             // A single I2C error is retried on the next pass. Only lasting silence or stopped sensing restarts it.
             ESP_LOGW(TAG, "ENS160 stopped answering: 0x%x %s", err, esp_err_to_name(err));
             running_ = false;
-            values.has_tvoc = false;
-            values.tvoc_warming_up = false;
+            ens160_tracker_on_silent(&tracker_);
         }
+        publish(values);
     }
 
 private:
+    // A value is shown only while the sensor says its output is valid, and only one read after that.
+    void publish(SensorsStatus &values)
+    {
+        if (tracker_.state != ENS160_STATE_OK) {
+            has_value_ = false;
+        }
+        values.tvoc_state = tracker_.state;
+        values.has_tvoc = has_value_;
+        if (has_value_) {
+            values.tvoc_ugm3 = tvoc_ugm3_;
+        }
+    }
+
     void try_start(uint64_t now)
     {
         if (now < next_attempt_ms_) {
@@ -156,6 +206,12 @@ private:
         running_ = ens160_init(BOARD_PIN_I2C_SDA, BOARD_PIN_I2C_SCL) == ESP_OK;
         next_ambient_ms_ = 0;
         last_success_ms_ = now;
+        has_value_ = false;
+        if (running_) {
+            ens160_tracker_on_started(&tracker_);
+        } else {
+            ens160_tracker_on_silent(&tracker_);
+        }
     }
 
     void send_ambient(const SensorsStatus &values, uint64_t now)
@@ -168,10 +224,13 @@ private:
         }
     }
 
+    ens160_tracker_t tracker_{};
+    float tvoc_ugm3_ = 0;
     uint64_t next_attempt_ms_ = 0;
     uint64_t next_ambient_ms_ = 0;
     uint64_t last_success_ms_ = 0;
     bool running_ = false;
+    bool has_value_ = false;
 };
 
 static void store_status(const SensorsStatus &status)
@@ -274,6 +333,13 @@ bool sensors_task_has_fault()
     SensorsStatus status{};
     sensors_task_get_status(&status);
     return status.output.fault_alert;
+}
+
+bool sensors_task_has_voc_fault()
+{
+    SensorsStatus status{};
+    sensors_task_get_status(&status);
+    return ens160_state_is_fault(status.tvoc_state);
 }
 
 bool sensors_task_has_first_readings()

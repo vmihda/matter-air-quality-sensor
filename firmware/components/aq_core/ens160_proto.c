@@ -48,6 +48,57 @@ bool ens160_is_warming_up(ens160_validity_t validity)
     return validity == ENS160_VALID_WARM_UP || validity == ENS160_VALID_INITIAL_START_UP;
 }
 
+void ens160_tracker_init(ens160_tracker_t *t)
+{
+    t->state = ENS160_STATE_ABSENT;
+    t->ever_answered = false;
+}
+
+void ens160_tracker_on_started(ens160_tracker_t *t)
+{
+    t->ever_answered = true;
+    t->state = ENS160_STATE_WARMING;
+}
+
+void ens160_tracker_on_reading(ens160_tracker_t *t, ens160_validity_t validity)
+{
+    t->ever_answered = true;
+    if (ens160_is_reportable(validity)) {
+        t->state = ENS160_STATE_OK;
+    } else if (ens160_is_warming_up(validity)) {
+        t->state = ENS160_STATE_WARMING;
+    } else {
+        t->state = ENS160_STATE_INVALID;
+    }
+}
+
+void ens160_tracker_on_silent(ens160_tracker_t *t)
+{
+    t->state = t->ever_answered ? ENS160_STATE_LOST : ENS160_STATE_ABSENT;
+}
+
+bool ens160_state_is_fault(ens160_state_t state)
+{
+    return state == ENS160_STATE_LOST || state == ENS160_STATE_INVALID;
+}
+
+const char *ens160_state_name(ens160_state_t state)
+{
+    switch (state) {
+    case ENS160_STATE_ABSENT:
+        return "absent";
+    case ENS160_STATE_WARMING:
+        return "warming";
+    case ENS160_STATE_OK:
+        return "ok";
+    case ENS160_STATE_LOST:
+        return "lost";
+    case ENS160_STATE_INVALID:
+        return "invalid";
+    }
+    return "absent";
+}
+
 uint16_t ens160_encode_temperature(float celsius)
 {
     const float scaled = (celsius + KELVIN_OFFSET) * TEMPERATURE_SCALE;

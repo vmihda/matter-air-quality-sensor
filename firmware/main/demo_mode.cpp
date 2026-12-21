@@ -58,11 +58,15 @@ static void apply(const DemoState &state)
     status.pm10_ugm3 = state.pm10_ugm3;
     status.tvoc_ugm3 = state.tvoc_ugm3;
     status.has_tvoc = !state.fault;
+    status.tvoc_state = state.fault ? ENS160_STATE_ABSENT : ENS160_STATE_OK;
     status.temperature_c = DEMO_TEMPERATURE_C;
     status.humidity_pct = DEMO_HUMIDITY_PCT;
     status.has_scd41 = !state.fault;
     status.has_pms5003 = !state.fault;
     status.output.level = state.level;
+    status.output.co2_level = state.fault ? AQ_UNKNOWN : (state.ventilate ? AQ_POOR : AQ_GOOD);
+    status.output.pm25_level = state.fault ? AQ_UNKNOWN : (state.dust ? AQ_POOR : AQ_GOOD);
+    status.output.pm25_age_known = !state.fault;
     status.output.ventilate_alert = state.ventilate;
     status.output.dust_alert = state.dust;
     status.output.fault_alert = state.fault;

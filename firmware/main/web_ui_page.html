@@ -16,7 +16,7 @@ header p{margin:0;font-size:1.125rem;min-height:1.5em}
 .head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 12px}
 .val{font-size:1.75rem;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}.val small{font-size:1rem;font-weight:400;color:var(--soft)}
 .val.none,.val.none b{font-size:1rem;font-weight:400;color:var(--soft)}
-.verdict{color:var(--soft);display:block}
+.verdict,.age{color:var(--soft);display:block}
 .scale{position:relative;margin-top:12px;padding-bottom:22px}
 .band{display:flex;height:8px;border-radius:4px;overflow:hidden;gap:2px}.band i:nth-child(1){background:var(--good)}.band i:nth-child(2){background:var(--mid)}.band i:nth-child(3){background:var(--bad)}
 .mark{position:absolute;top:-4px;width:4px;height:16px;margin-left:-2px;border-radius:2px;background:var(--ink);box-shadow:0 0 0 2px var(--bg);transition:left .4s}
@@ -43,7 +43,7 @@ form{padding-bottom:24px}
 <h1 id="title">Завантаження…</h1><p id="advice" role="status"></p></div></header>
 <main class="wrap" id="main">
 <div class="read" id="co2"><div class="head"><span>Вуглекислий газ, CO₂</span><span class="val"><b></b> <small hidden>ppm</small></span></div><span class="verdict"></span><div class="scale" aria-hidden="true"><div class="band"><i></i><i></i><i></i></div><span class="mark" hidden></span><span class="tick"></span><span class="tick"></span></div></div>
-<div class="read" id="pm25"><div class="head"><span>Дрібний пил, PM2.5</span><span class="val"><b></b> <small hidden>мкг/м³</small></span></div><span class="verdict"></span><div class="scale" aria-hidden="true"><div class="band"><i></i><i></i><i></i></div><span class="mark" hidden></span><span class="tick"></span><span class="tick"></span></div></div>
+<div class="read" id="pm25"><div class="head"><span>Дрібний пил, PM2.5</span><span class="val"><b></b> <small hidden>мкг/м³</small></span></div><span class="verdict"></span><span class="age"></span><div class="scale" aria-hidden="true"><div class="band"><i></i><i></i><i></i></div><span class="mark" hidden></span><span class="tick"></span><span class="tick"></span></div></div>
 <div class="read"><div class="head"><span>Леткі органічні сполуки, VOC</span><span class="val" id="voc"></span></div><span class="verdict">Орієнтовне значення, не точний вимір</span></div>
 <div class="read pair"><div>Пил PM1<br><span class="val" id="pm1"></span></div><div>Пил PM10<br><span class="val" id="pm10"></span></div></div>
 <div class="read pair"><div>Температура<br><span class="val" id="temp"></span></div><div>Вологість<br><span class="val" id="rh"></span></div></div>
@@ -54,20 +54,71 @@ form{padding-bottom:24px}
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
+/* logic:start */
 const AIR={good:['Повітря хороше','Нічого робити не потрібно.'],moderate:['Повітря посереднє',''],poor:['Повітря погане',''],unknown:['Немає даних','Показання скоро з’являться.']};
 const NO='немає даних',UGM3=' мкг/м³',MIN=60;
 // Every field with its limits and rounding. A factor shows seconds as minutes.
 const GROUPS=[
 ['CO₂, ppm',[['co2_moderate','Середній рівень від',400,5000],['co2_poor','Поганий рівень від',400,5000]]],
-['PM2.5, мкг/м³',[['pm25_moderate','Середній рівень від',0,1000],['pm25_poor','Поганий рівень від',0,1000]]],
-['Затримка оцінки «погане», хвилини',[['co2_hold_s','Для CO₂',0.5,60,MIN],['pm25_hold_s','Для пилу',0.5,60,MIN]]],
+['PM2.5, мкг/м³',[['pm25_moderate','Середній рівень від',1,1000],['pm25_poor','Поганий рівень від',1,1000]]],
+['Затримка оцінки «погане», хвилини',[['co2_hold_s','Для CO₂',10/60,60,MIN],['pm25_hold_s','Для пилу',10/60,60,MIN]]],
 ['Вимірювання пилу',[['cycle_s','Інтервал, хвилини',2,60,MIN]]],
 ['Поправка',[['temp_offset','Відняти від температури, °C',0,20]]]];
 const FIELDS=GROUPS.flatMap(g=>g[1]);
-// A moderate level must not exceed its poor level.
+// A moderate level must stay below its poor level, and the device checks them rounded to whole numbers.
 const POOR_OF={co2_moderate:'co2_poor',pm25_moderate:'pm25_poor'};
+const MODERATE_OF=Object.fromEntries(Object.entries(POOR_OF).map(([m,p])=>[p,m]));
 // Keypads in some regions offer only a comma as the decimal mark.
 const num=v=>Number(v.trim().replace(',','.'));
+// The value as the device keeps it: whole thresholds, seconds, a tenth of a degree.
+function toStored(f,v){
+  if(f[4])return Math.round(v*f[4]);
+  return f[0]==='temp_offset'?Math.round(v*10)/10:Math.round(v);
+}
+// get(name) returns what is typed in a field. Returns the message to show, or an empty string.
+function problem(f,get){
+  const raw=get(f[0]).trim(),v=num(raw);
+  if(raw===''||!Number.isFinite(v))return'Введіть число';
+  const [name,,min,max,factor=1]=f,stored=toStored(f,v);
+  if(stored<Math.round(min*factor)||stored>Math.round(max*factor))return`Можна від ${+min.toFixed(2)} до ${max}`;
+  const other=POOR_OF[name]||MODERATE_OF[name],otherRaw=other?get(other).trim():'';
+  if(otherRaw!==''&&Number.isFinite(num(otherRaw))){
+    const otherStored=Math.round(num(otherRaw));
+    if(POOR_OF[name]&&stored>=otherStored)return'Має бути менше за поганий рівень';
+    if(MODERATE_OF[name]&&stored<=otherStored)return'Має бути більше за середній рівень';
+  }
+  return'';
+}
+const duration=s=>s<60?`${s} с`:`${+(s/60).toFixed(1)} хв`;
+const ageText=(age,hasValue)=>age===null?'':`${hasValue?'Виміряно':'Останній вимір був'} ${age<60?age+' с':Math.floor(age/60)+' хв'} тому`;
+// What the dust level needs: the device reports how soon after the dust starts the alert can appear.
+function dustNote(s){
+  const cycle=s.settings.cycle_s,readings=s.pm_detect_min_s/cycle+1;
+  return`Пил вимірюється раз на ${duration(cycle)}. Оцінка «погане» з’являється через ${duration(s.pm_detect_min_s)}–${duration(s.pm_detect_max_s)} після початку забруднення: потрібно вимірів поспіль на рівні «погане»: ${readings}.`;
+}
+// The verdict is the engine's own, so it matches the level sent to Matter: the hold and the hysteresis are included.
+function verdict(r){
+  if(r.value===null||r.level==='unknown')return'';
+  if(r.pending)return r.waiting;
+  if(r.level==='poor')return r.value<r.poor?`Погано, доки значення не впаде нижче ${r.mod}`:'Погано';
+  return r.level==='moderate'?'Середньо':'Добре';
+}
+const VOC_TEXT={ok:null,warming:'прогрівається',absent:'датчик не знайдено',lost:'датчик не відповідає',invalid:'недійсні дані'};
+const vocNote=s=>s.voc_state==='lost'||s.voc_state==='invalid';
+// Says which reading is raised. What to do about it is left to the person.
+function advice(s){
+  const parts=[];
+  if(s.fault)parts.push('Датчик не відповідає, перевірте підключення.');
+  if(vocNote(s))parts.push('Датчик VOC не працює, на оцінку повітря це не впливає.');
+  if(s.co2_level==='poor')parts.push('Забагато CO₂.');
+  else if(s.co2_pending)parts.push('CO₂ високий, чекаю підтвердження.');
+  else if(s.co2_level==='moderate')parts.push('Підвищений рівень CO₂.');
+  if(s.pm25_level==='poor')parts.push('У повітрі багато пилу.');
+  else if(s.pm25_pending)parts.push('Пилу багато, чекаю наступного виміру.');
+  else if(s.pm25_level==='moderate')parts.push('Підвищений рівень пилу.');
+  return parts.join(' ')||AIR[s.level][1];
+}
+/* logic:end */
 const form=$('settings');
 let loaded={},dirty=false,lastSettings='';
 
@@ -86,18 +137,12 @@ for(const [title,fields] of GROUPS){
     lab.append(inp);row.append(lab,err);set.append(row);
   }
   form.insertBefore(set,$('save'));
+  if(title==='Вимірювання пилу'){const note=document.createElement('p');note.className='hint';note.id='pmnote';set.append(note)}
 }
 
-function problem([name,,min,max]){
-  const raw=form[name].value.trim(),v=num(raw);
-  if(raw===''||!Number.isFinite(v))return'Введіть число';
-  if(v<min||v>max)return`Можна від ${min} до ${max}`;
-  const poor=POOR_OF[name];
-  if(poor&&form[poor].value.trim()!==''&&v>num(form[poor].value))return'Має бути не більше за поганий рівень';
-  return'';
-}
+const typed=name=>form[name].value;
 function showProblem(field){
-  const text=problem(field),err=$('e-'+field[0]),inp=form[field[0]];
+  const text=problem(field,typed),err=$('e-'+field[0]),inp=form[field[0]];
   err.textContent=text;err.hidden=!text;
   inp.closest('.f').classList.toggle('bad',!!text);
   inp.setAttribute('aria-invalid',text?'true':'false');
@@ -108,11 +153,7 @@ const shown=f=>f[4]?+(loaded[f[0]]/f[4]).toFixed(2):loaded[f[0]];
 function fillForm(){for(const f of FIELDS)form[f[0]].value=shown(f);FIELDS.forEach(showProblem);setDirty(false)}
 function setDirty(on){dirty=on;$('save').disabled=!on}
 // Whole thresholds and a tenth of a degree are what the device reports back, so nothing changes silently on a later save.
-function toSend(f){
-  const v=num(form[f[0]].value);
-  if(f[4])return Math.round(v*f[4]);
-  return f[0]==='temp_offset'?Math.round(v*10)/10:Math.round(v);
-}
+const toSend=f=>toStored(f,num(form[f[0]].value));
 
 form.addEventListener('input',()=>{
   setDirty(FIELDS.some(f=>form[f[0]].value.trim()===''||num(form[f[0]].value)!==shown(f)));
@@ -139,12 +180,12 @@ form.addEventListener('submit',async e=>{
   }
 });
 
-function drawReading(id,value,from,mod,poor){
+function drawReading(id,value,from,mod,poor,level,pending,waiting){
   const box=$(id),none=value===null,top=Math.max(poor*1.5,mod+1),at=v=>Math.min(100,Math.max(0,(v-from)/(top-from)*100));
   box.querySelector('b').textContent=none?NO:value;
   box.querySelector('.val').classList.toggle('none',none);
   box.querySelector('small').hidden=none;
-  box.querySelector('.verdict').textContent=none?'':value>=poor?'Погано':value>=mod?'Середньо':'Добре';
+  box.querySelector('.verdict').textContent=verdict({value,level,pending,waiting,mod,poor});
   const [a,b,c]=box.querySelectorAll('.band i');
   a.style.flex=at(mod)+' 0 0';b.style.flex=at(poor)-at(mod)+' 0 0';c.style.flex=100-at(poor)+' 0 0';
   const mark=box.querySelector('.mark');
@@ -158,16 +199,6 @@ function showValue(id,value,unit,missing=NO){
   box.classList.toggle('none',value===null);
   box.textContent=value===null?missing:value+unit;
 }
-// Says which reading is raised. What to do about it is left to the person.
-function advice(s){
-  const parts=[];
-  if(s.fault)parts.push('Датчик не відповідає, перевірте підключення.');
-  if(s.ventilate)parts.push('Забагато CO₂.');
-  else if(s.co2!==null&&s.co2>=s.settings.co2_moderate)parts.push('Підвищений рівень CO₂.');
-  if(s.dust)parts.push('У повітрі багато пилу.');
-  else if(s.pm25!==null&&s.pm25>=s.settings.pm25_moderate)parts.push('Підвищений рівень пилу.');
-  return parts.join(' ')||AIR[s.level][1];
-}
 function setAdvice(text){if($('advice').textContent!==text)$('advice').textContent=text}
 function draw(s){
   document.body.className=s.level;
@@ -175,9 +206,11 @@ function draw(s){
   setAdvice(advice(s));
   $('link').textContent='На зв’язку';
   $('main').classList.remove('stale');
-  drawReading('co2',s.co2,400,s.settings.co2_moderate,s.settings.co2_poor);
-  drawReading('pm25',s.pm25,0,s.settings.pm25_moderate,s.settings.pm25_poor);
-  showValue('voc',s.voc,UGM3,s.voc_warming?'прогрівається':NO);
+  drawReading('co2',s.co2,400,s.settings.co2_moderate,s.settings.co2_poor,s.co2_level,s.co2_pending,'Значення високе, чекаю підтвердження');
+  drawReading('pm25',s.pm25,0,s.settings.pm25_moderate,s.settings.pm25_poor,s.pm25_level,s.pm25_pending,'Значення високе, чекаю наступного виміру');
+  $('pm25').querySelector('.age').textContent=ageText(s.pm_age_s,s.pm25!==null);
+  $('pmnote').textContent=dustNote(s);
+  showValue('voc',s.voc,UGM3,VOC_TEXT[s.voc_state]||NO);
   showValue('pm1',s.pm1,UGM3);
   showValue('pm10',s.pm10,UGM3);
   showValue('temp',s.temp===null?null:s.temp.toFixed(1),' °C');
